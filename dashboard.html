@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ESP32 IoT Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #080c14;
+    --surface: #0d1220;
+    --surface2: #131929;
+    --border: rgba(255,255,255,0.07);
+    --text: #e2e8f4;
+    --muted: #64748b;
+    --blue: #4f8ef7;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --teal: #2dd4bf;
+    --purple: #a78bfa;
+    --radius: 16px;
+    --radius-sm: 10px;
+  }
+  [data-theme="light"] {
+    --bg: #f0f4ff;
+    --surface: #ffffff;
+    --surface2: #f5f7ff;
+    --border: rgba(0,0,0,0.07);
+    --text: #0f172a;
+    --muted: #64748b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; min-height: 100vh; transition: background 0.3s, color 0.3s; }
+
+  /* PULSE ANIMATION */
+  @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.5;transform:scale(0.7)} }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fadeIn { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes countUp { from{opacity:0;transform:scale(0.8)} to{opacity:1;transform:scale(1)} }
+  @keyframes ripple { 0%{transform:scale(1);opacity:0.6} 100%{transform:scale(2.5);opacity:0} }
+
+  /* NAV */
+  nav { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 1.25rem; display: flex; align-items: center; justify-content: space-between; height: 56px; position: sticky; top: 0; z-index: 100; backdrop-filter: blur(10px); }
+  .nav-brand { display: flex; align-items: center; gap: 10px; }
+  .nav-logo { width: 34px; height: 34px; background: var(--blue); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; position: relative; }
+  .nav-logo svg { width: 18px; height: 18px; fill: white; }
+  .nav-logo-ring { position: absolute; inset: -3px; border-radius: 13px; border: 1.5px solid rgba(79,142,247,0.4); animation: ripple 2s infinite; }
+  .nav-title { font-size: 15px; font-weight: 700; }
+  .nav-subtitle { font-size: 11px; color: var(--muted); }
+  .nav-right { display: flex; align-items: center; gap: 8px; }
+  .live-pill { display: flex; align-items: center; gap: 5px; background: rgba(52,211,153,0.12); border: 1px solid rgba(52,211,153,0.25); border-radius: 20px; padding: 4px 10px; }
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+  .live-dot.red { background: var(--red); }
+  .live-text { font-size: 11px; font-weight: 600; color: var(--green); }
+  .live-text.red { color: var(--red); }
+  .icon-btn { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm); width: 36px; height: 36px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.15s; }
+  .icon-btn:hover { background: rgba(255,255,255,0.08); }
+  .icon-btn svg { width: 16px; height: 16px; fill: var(--muted); }
+  .refresh-ring { width: 18px; height: 18px; border: 2px solid var(--border); border-top-color: var(--blue); border-radius: 50%; animation: spin 0.8s linear infinite; display: none; }
+  .refresh-ring.active { display: block; }
+
+  /* TABS */
+  .tabs { background: var(--surface); border-bottom: 1px solid var(--border); display: flex; overflow-x: auto; padding: 0 1.25rem; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { padding: 14px 18px; font-size: 13px; font-weight: 500; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; transition: all 0.15s; }
+  .tab.active { color: var(--blue); border-bottom-color: var(--blue); }
+  .tab:hover:not(.active) { color: var(--text); }
+
+  /* LAYOUT */
+  .page { display: none; padding: 1.25rem; max-width: 1100px; margin: 0 auto; animation: fadeIn 0.25s ease; }
+  .page.active { display: block; }
+
+  /* ALERT */
+  .alert { border-radius: var(--radius-sm); padding: 10px 14px; font-size: 13px; display: flex; align-items: center; gap: 8px; margin-bottom: 1.25rem; }
+  .alert svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .alert.warn { background: rgba(251,191,36,0.1); border: 1px solid rgba(251,191,36,0.25); color: var(--amber); }
+  .alert.warn svg { fill: var(--amber); }
+  .alert.hidden { display: none; }
+
+  /* METRIC CARDS */
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 1.25rem; }
+  .metric { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1rem 0.75rem; position: relative; overflow: hidden; transition: border-color 0.3s; }
+  .metric:hover { border-color: rgba(255,255,255,0.15); }
+  .metric-glow { position: absolute; top: 0; left: 0; right: 0; height: 2px; border-radius: var(--radius) var(--radius) 0 0; }
+  .metric.temp .metric-glow { background: linear-gradient(90deg, transparent, var(--amber), transparent); }
+  .metric.hum  .metric-glow { background: linear-gradient(90deg, transparent, var(--blue), transparent); }
+  .metric.mois .metric-glow { background: linear-gradient(90deg, transparent, var(--green), transparent); }
+  .metric.heat .metric-glow { background: linear-gradient(90deg, transparent, var(--purple), transparent); }
+  .metric-label { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 8px; margin-top: 6px; }
+  .metric-value { font-size: 28px; font-weight: 800; line-height: 1; margin-bottom: 3px; letter-spacing: -0.5px; transition: all 0.4s; }
+  .metric-unit { font-size: 13px; font-weight: 400; opacity: 0.5; }
+  .metric-sub { font-size: 11px; color: var(--muted); margin-top: 5px; margin-bottom: 8px; }
+  .metric.temp .metric-value { color: var(--amber); }
+  .metric.hum  .metric-value { color: var(--blue); }
+  .metric.mois .metric-value { color: var(--green); }
+  .metric.heat .metric-value { color: var(--purple); }
+
+  /* MINI WAVE inside metric card */
+  .metric-wave { width: 100%; height: 36px; display: block; }
+
+  /* GRID */
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem; }
+
+  /* CARDS */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; }
+  .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+  .card-title { font-size: 13px; font-weight: 600; }
+  .card-badge { font-size: 10px; font-weight: 700; background: rgba(79,142,247,0.12); color: var(--blue); padding: 3px 9px; border-radius: 20px; }
+  .card-badge.live { background: rgba(52,211,153,0.12); color: var(--green); position: relative; padding-left: 16px; }
+  .card-badge.live::before { content:''; position:absolute; left:6px; top:50%; transform:translateY(-50%); width:5px; height:5px; border-radius:50%; background:var(--green); animation: pulse 1.5s infinite; }
+
+  /* CHART WRAP */
+  .chart-wrap { position: relative; width: 100%; }
+
+  /* WAVE CANVAS cards */
+  .wave-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1.25rem; }
+  .wave-label-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .wave-legend { display: flex; gap: 12px; }
+  .wave-legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .wave-legend-dot { width: 8px; height: 3px; border-radius: 2px; }
+
+  /* GAUGE */
+  .gauge-row { display: flex; justify-content: space-around; flex-wrap: wrap; gap: 1rem; padding: 0.25rem 0 0.5rem; }
+  .gauge { text-align: center; }
+  .gauge svg { display: block; margin: 0 auto; }
+  .gauge-label { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  /* CONTROLS */
+  .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .control-card { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; display: flex; flex-direction: column; gap: 10px; transition: border-color 0.2s; }
+  .control-card.active-device { border-color: rgba(52,211,153,0.35); }
+  .control-top { display: flex; align-items: center; justify-content: space-between; }
+  .control-name { font-size: 13px; font-weight: 600; }
+  .control-status { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .control-status.on { color: var(--green); }
+  .control-power { font-size: 11px; color: var(--muted); }
+  .toggle-switch { width: 44px; height: 24px; border-radius: 12px; background: rgba(255,255,255,0.12); cursor: pointer; position: relative; transition: background 0.25s; border: none; flex-shrink: 0; }
+  .toggle-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: white; transition: left 0.25s; box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
+  .toggle-switch.on { background: var(--green); }
+  .toggle-switch.on::after { left: 23px; }
+
+  /* SETTINGS */
+  .settings-label { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 10px; }
+  .settings-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border); gap: 1rem; }
+  .settings-row:last-child { border-bottom: none; }
+  .settings-row-info { flex: 1; }
+  .settings-row-title { font-size: 14px; font-weight: 500; }
+  .settings-row-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .settings-input { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 12px; color: var(--text); font-size: 13px; width: 200px; outline: none; transition: border-color 0.15s; }
+  .settings-input:focus { border-color: var(--blue); }
+  .settings-select { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 12px; color: var(--text); font-size: 13px; outline: none; cursor: pointer; }
+  .btn { background: var(--blue); color: white; border: none; border-radius: var(--radius-sm); padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer; transition: opacity 0.15s, transform 0.1s; }
+  .btn:hover { opacity: 0.88; }
+  .btn:active { transform: scale(0.97); }
+  .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; cursor: pointer; transition: background 0.15s; }
+  .btn-ghost:hover { background: rgba(255,255,255,0.07); }
+  .btn-danger { background: rgba(248,113,113,0.12); color: var(--red); border: 1px solid rgba(248,113,113,0.25); border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; cursor: pointer; }
+  .thresh-row { display: flex; align-items: center; gap: 10px; }
+  .thresh-row input[type=range] { flex: 1; accent-color: var(--blue); }
+
+  /* LOGS */
+  .log-list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+  .log-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; background: var(--surface2); border-radius: var(--radius-sm); font-size: 12px; animation: fadeIn 0.2s ease; }
+  .log-time { color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+  .log-msg { color: var(--text); }
+  .log-dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 3px; flex-shrink: 0; }
+
+  /* FOOTER */
+  .footer-bar { background: var(--surface); border-top: 1px solid var(--border); padding: 8px 1.25rem; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); flex-wrap: wrap; gap: 8px; }
+  #footer-clock { font-variant-numeric: tabular-nums; color: var(--blue); font-weight: 600; }
+
+  /* RESPONSIVE */
+  @media (max-width: 500px) {
+    .metric-value { font-size: 22px; }
+    nav, .tabs, .page { padding-left: 0.75rem; padding-right: 0.75rem; }
+    .nav-subtitle { display: none; }
+    .card, .wave-card { padding: 0.875rem; }
+    .settings-input { width: 130px; }
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body data-theme="dark">
+
+<nav>
+  <div class="nav-brand">
+    <div class="nav-logo">
+      <div class="nav-logo-ring"></div>
+      <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/></svg>
+    </div>
+    <div>
+      <div class="nav-title">ESP32 IoT Monitor</div>
+      <div class="nav-subtitle">Smart Environment System</div>
+    </div>
+  </div>
+  <div class="nav-right">
+    <div class="live-pill" id="livePill">
+      <span class="live-dot red" id="liveDot"></span>
+      <span class="live-text red" id="liveText">Offline</span>
+    </div>
+    <div class="refresh-ring" id="refreshRing"></div>
+    <button class="icon-btn" onclick="toggleTheme()" title="Toggle theme">
+      <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+    </button>
+  </div>
+</nav>
+
+<div class="tabs">
+  <div class="tab active" onclick="showPage('dashboard',this)">Dashboard</div>
+  <div class="tab" onclick="showPage('controls',this)">Controls</div>
+  <div class="tab" onclick="showPage('analytics',this)">Analytics</div>
+  <div class="tab" onclick="showPage('logs',this)">Logs</div>
+  <div class="tab" onclick="showPage('settings',this)">Settings</div>
+</div>
+
+<!-- DASHBOARD -->
+<div class="page active" id="page-dashboard">
+  <div class="alert warn hidden" id="alertBanner">
+    <svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
+    <span id="alertMsg">Alert</span>
+  </div>
+
+  <div class="metrics">
+    <div class="metric temp">
+      <div class="metric-glow"></div>
+      <div class="metric-label">Temperature</div>
+      <div class="metric-value" id="m-temp">--<span class="metric-unit"> °C</span></div>
+      <div class="metric-sub" id="m-temp-sub">Waiting...</div>
+      <canvas class="metric-wave" id="mini-temp" height="36"></canvas>
+    </div>
+    <div class="metric hum">
+      <div class="metric-glow"></div>
+      <div class="metric-label">Humidity</div>
+      <div class="metric-value" id="m-hum">--<span class="metric-unit"> %</span></div>
+      <div class="metric-sub" id="m-hum-sub">Waiting...</div>
+      <canvas class="metric-wave" id="mini-hum" height="36"></canvas>
+    </div>
+    <div class="metric mois">
+      <div class="metric-glow"></div>
+      <div class="metric-label">Soil Moisture</div>
+      <div class="metric-value" id="m-mois">--<span class="metric-unit"> %</span></div>
+      <div class="metric-sub" id="m-mois-sub">Waiting...</div>
+      <canvas class="metric-wave" id="mini-mois" height="36"></canvas>
+    </div>
+    <div class="metric heat">
+      <div class="metric-glow"></div>
+      <div class="metric-label">Heat Index</div>
+      <div class="metric-value" id="m-heat">--<span class="metric-unit"> °C</span></div>
+      <div class="metric-sub">Feels like</div>
+      <canvas class="metric-wave" id="mini-heat" height="36"></canvas>
+    </div>
+  </div>
+
+  <!-- MAIN WAVE CHARTS -->
+  <div class="wave-card">
+    <div class="card-header">
+      <span class="card-title">Temperature &amp; Humidity — live wave</span>
+      <span class="card-badge live">Live</span>
+    </div>
+    <div class="wave-legend" style="margin-bottom:8px">
+      <div class="wave-legend-item"><div class="wave-legend-dot" style="background:#fbbf24"></div>Temperature</div>
+      <div class="wave-legend-item"><div class="wave-legend-dot" style="background:#4f8ef7"></div>Humidity</div>
+    </div>
+    <div style="position:relative;height:180px">
+      <canvas id="chartTempHum" role="img" aria-label="Animated wave chart of temperature and humidity">Temperature and humidity live wave.</canvas>
+    </div>
+  </div>
+
+  <div class="wave-card">
+    <div class="card-header">
+      <span class="card-title">Soil Moisture — live wave</span>
+      <span class="card-badge live">Live</span>
+    </div>
+    <div style="position:relative;height:140px">
+      <canvas id="chartMoisture" role="img" aria-label="Animated wave chart of soil moisture">Soil moisture live wave.</canvas>
+    </div>
+  </div>
+
+  <!-- GAUGES -->
+  <div class="card">
+    <div class="card-header"><span class="card-title">Sensor gauges</span></div>
+    <div class="gauge-row">
+      <div class="gauge">
+        <svg width="110" height="65" viewBox="0 0 110 65">
+          <path d="M10 60 A45 45 0 0 1 100 60" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="9" stroke-linecap="round"/>
+          <path id="g-temp-arc" d="M10 60 A45 45 0 0 1 100 60" fill="none" stroke="#fbbf24" stroke-width="9" stroke-linecap="round" stroke-dasharray="141" stroke-dashoffset="141" style="transition:stroke-dashoffset 0.8s cubic-bezier(.4,0,.2,1)"/>
+          <text x="55" y="54" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="800" id="g-temp-txt">--</text>
+          <text x="55" y="64" text-anchor="middle" fill="#64748b" font-size="8">°C</text>
+        </svg>
+        <div class="gauge-label">Temperature</div>
+      </div>
+      <div class="gauge">
+        <svg width="110" height="65" viewBox="0 0 110 65">
+          <path d="M10 60 A45 45 0 0 1 100 60" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="9" stroke-linecap="round"/>
+          <path id="g-hum-arc" d="M10 60 A45 45 0 0 1 100 60" fill="none" stroke="#4f8ef7" stroke-width="9" stroke-linecap="round" stroke-dasharray="141" stroke-dashoffset="141" style="transition:stroke-dashoffset 0.8s cubic-bezier(.4,0,.2,1)"/>
+          <text x="55" y="54" text-anchor="middle" fill="#4f8ef7" font-size="13" font-weight="800" id="g-hum-txt">--</text>
+          <text x="55" y="64" text-anchor="middle" fill="#64748b" font-size="8">%</text>
+        </svg>
+        <div class="gauge-label">Humidity</div>
+      </div>
+      <div class="gauge">
+        <svg width="110" height="65" viewBox="0 0 110 65">
+          <path d="M10 60 A45 45 0 0 1 100 60" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="9" stroke-linecap="round"/>
+          <path id="g-mois-arc" d="M10 60 A45 45 0 0 1 100 60" fill="none" stroke="#34d399" stroke-width="9" stroke-linecap="round" stroke-dasharray="141" stroke-dashoffset="141" style="transition:stroke-dashoffset 0.8s cubic-bezier(.4,0,.2,1)"/>
+          <text x="55" y="54" text-anchor="middle" fill="#34d399" font-size="13" font-weight="800" id="g-mois-txt">--</text>
+          <text x="55" y="64" text-anchor="middle" fill="#64748b" font-size="8">%</text>
+        </svg>
+        <div class="gauge-label">Moisture</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CONTROLS -->
+<div class="page" id="page-controls">
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="card-header"><span class="card-title">Smart switches</span><span class="card-badge">4 devices</span></div>
+    <div class="controls-grid">
+      <div class="control-card" id="cc0">
+        <div class="control-top"><div><div class="control-name">Grow Light</div><div class="control-status" id="cs0">OFF</div></div><button class="toggle-switch" id="sw0" onclick="toggleCtrl(0)"></button></div>
+        <div class="control-power">GPIO 26 · 60W</div>
+      </div>
+      <div class="control-card" id="cc1">
+        <div class="control-top"><div><div class="control-name">Exhaust Fan</div><div class="control-status" id="cs1">OFF</div></div><button class="toggle-switch" id="sw1" onclick="toggleCtrl(1)"></button></div>
+        <div class="control-power">GPIO 27 · 35W</div>
+      </div>
+      <div class="control-card" id="cc2">
+        <div class="control-top"><div><div class="control-name">Water Pump</div><div class="control-status" id="cs2">OFF</div></div><button class="toggle-switch" id="sw2" onclick="toggleCtrl(2)"></button></div>
+        <div class="control-power">GPIO 14 · 20W</div>
+      </div>
+      <div class="control-card" id="cc3">
+        <div class="control-top"><div><div class="control-name">Heater</div><div class="control-status" id="cs3">OFF</div></div><button class="toggle-switch" id="sw3" onclick="toggleCtrl(3)"></button></div>
+        <div class="control-power">GPIO 12 · 100W</div>
+      </div>
+    </div>
+  </div>
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="card-header"><span class="card-title">Auto-mode rules</span></div>
+    <div style="display:flex;flex-direction:column">
+      <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Fan auto-on when temp &gt; threshold</div><div class="settings-row-desc">Exhaust fan activates automatically</div></div><button class="toggle-switch on" id="auto-fan" onclick="this.classList.toggle('on')"></button></div>
+      <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Pump auto-on when moisture &lt; threshold</div><div class="settings-row-desc">Water pump activates when soil is dry</div></div><button class="toggle-switch on" id="auto-pump" onclick="this.classList.toggle('on')"></button></div>
+      <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Night mode (10pm – 6am)</div><div class="settings-row-desc">Dim lights and reduce fan speed at night</div></div><button class="toggle-switch" id="auto-night" onclick="this.classList.toggle('on')"></button></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-title">Alert thresholds</span></div>
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div><div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:13px"><span style="color:var(--muted)">Max temperature</span><span style="color:var(--amber);font-weight:700" id="thresh-temp-val">35°C</span></div><div class="thresh-row"><input type="range" min="20" max="60" value="35" step="1" oninput="document.getElementById('thresh-temp-val').textContent=this.value+'°C'"></div></div>
+      <div><div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:13px"><span style="color:var(--muted)">Min soil moisture</span><span style="color:var(--green);font-weight:700" id="thresh-mois-val">30%</span></div><div class="thresh-row"><input type="range" min="0" max="100" value="30" step="1" oninput="document.getElementById('thresh-mois-val').textContent=this.value+'%'"></div></div>
+      <div><div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:13px"><span style="color:var(--muted)">Max humidity</span><span style="color:var(--blue);font-weight:700" id="thresh-hum-val">80%</span></div><div class="thresh-row"><input type="range" min="30" max="100" value="80" step="1" oninput="document.getElementById('thresh-hum-val').textContent=this.value+'%'"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ANALYTICS -->
+<div class="page" id="page-analytics">
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="card-header">
+      <span class="card-title">Trend history</span>
+      <select class="settings-select" id="rangeSelect" onchange="updateAnalytics()"><option value="24">Last 24h</option><option value="12">Last 12h</option><option value="6">Last 6h</option></select>
+    </div>
+    <div style="position:relative;height:240px"><canvas id="chartAnalytics" role="img" aria-label="Bar chart of sensor trends">Sensor trend history.</canvas></div>
+  </div>
+  <div class="grid-3">
+    <div class="card"><div class="settings-label">Avg Temperature</div><div class="metric-value" id="avg-temp" style="font-size:22px;color:var(--amber)">--°C</div><div style="font-size:12px;color:var(--muted);margin-top:4px" id="avg-temp-range">min / max</div></div>
+    <div class="card"><div class="settings-label">Avg Humidity</div><div class="metric-value" id="avg-hum" style="font-size:22px;color:var(--blue)">--%</div><div style="font-size:12px;color:var(--muted);margin-top:4px" id="avg-hum-range">min / max</div></div>
+    <div class="card"><div class="settings-label">Avg Moisture</div><div class="metric-value" id="avg-mois" style="font-size:22px;color:var(--green)">--%</div><div style="font-size:12px;color:var(--muted);margin-top:4px" id="avg-mois-range">min / max</div></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-title">Temperature vs Humidity correlation</span></div>
+    <div style="position:relative;height:200px"><canvas id="chartCorr" role="img" aria-label="Scatter chart: temperature vs humidity correlation">Scatter correlation chart.</canvas></div>
+  </div>
+</div>
+
+<!-- LOGS -->
+<div class="page" id="page-logs">
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="card-header"><span class="card-title">Event log</span><button class="btn-ghost" onclick="clearLogs()">Clear</button></div>
+    <div class="log-list" id="logList"></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-title">Reading history</span><span class="card-badge" id="log-count">0 entries</span></div>
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed">
+        <thead><tr style="border-bottom:1px solid var(--border)">
+          <th style="text-align:left;padding:8px 6px;color:var(--muted);font-weight:500;width:30%">Time</th>
+          <th style="text-align:right;padding:8px 6px;color:var(--muted);font-weight:500;width:23%">Temp</th>
+          <th style="text-align:right;padding:8px 6px;color:var(--muted);font-weight:500;width:23%">Hum</th>
+          <th style="text-align:right;padding:8px 6px;color:var(--muted);font-weight:500;width:24%">Moisture</th>
+        </tr></thead>
+        <tbody id="historyTable"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- SETTINGS -->
+<div class="page" id="page-settings">
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="settings-label">ThingSpeak connection</div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Channel ID</div><div class="settings-row-desc">Your ThingSpeak channel number</div></div><input class="settings-input" id="s-channel" placeholder="e.g. 2345678" type="text"/></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Read API key</div><div class="settings-row-desc">Used to fetch sensor data</div></div><input class="settings-input" id="s-rkey" placeholder="XXXXXXXXXXXXXXXX" type="password"/></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Refresh interval</div><div class="settings-row-desc">How often to fetch new data</div></div><select class="settings-select" id="s-interval"><option value="15000">15 seconds</option><option value="30000" selected>30 seconds</option><option value="60000">1 minute</option><option value="300000">5 minutes</option></select></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Data points on charts</div><div class="settings-row-desc">Number of readings shown</div></div><select class="settings-select" id="s-points"><option value="10">10 points</option><option value="20" selected>20 points</option><option value="50">50 points</option></select></div>
+    <div style="padding-top:1rem;display:flex;gap:10px">
+      <button class="btn" onclick="saveSettings()">Save &amp; connect</button>
+      <button class="btn-ghost" onclick="testConnection()">Test connection</button>
+    </div>
+  </div>
+  <div class="card" style="margin-bottom:1.25rem">
+    <div class="settings-label">Display preferences</div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Theme</div><div class="settings-row-desc">Light or dark interface</div></div><select class="settings-select" onchange="setTheme(this.value)"><option value="dark">Dark</option><option value="light">Light</option></select></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Temperature unit</div><div class="settings-row-desc">Celsius or Fahrenheit</div></div><select class="settings-select" id="s-unit"><option value="C">Celsius (°C)</option><option value="F">Fahrenheit (°F)</option></select></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Wave animation speed</div><div class="settings-row-desc">How fast the wave scrolls</div></div><select class="settings-select" id="s-wavespeed" onchange="waveSpeed=parseInt(this.value)"><option value="1">Slow</option><option value="2" selected>Normal</option><option value="4">Fast</option></select></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Sound alerts</div><div class="settings-row-desc">Beep when threshold exceeded</div></div><button class="toggle-switch" id="s-sound" onclick="this.classList.toggle('on')"></button></div>
+  </div>
+  <div class="card">
+    <div class="settings-label">Data management</div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Export data</div><div class="settings-row-desc">Download all readings as CSV</div></div><button class="btn-ghost" onclick="exportCSV()">Export CSV</button></div>
+    <div class="settings-row"><div class="settings-row-info"><div class="settings-row-title">Clear local data</div><div class="settings-row-desc">Remove all stored readings from this session</div></div><button class="btn-danger" onclick="clearData()">Clear data</button></div>
+  </div>
+</div>
+
+<div class="footer-bar">
+  <span id="footer-last">Last fetch: --</span>
+  <span id="footer-clock">--:--:--</span>
+  <span id="footer-count">0 readings</span>
+</div>
+
+<script>
+let CHANNEL_ID='', READ_API_KEY='', INTERVAL=30000, MAX_POINTS=20, tempUnit='C';
+let fetchTimer=null, history=[], swStates=[false,false,false,false], logs=[];
+let waveSpeed=2;
+
+const labels=[], tempData=[], humData=[], moistData=[];
+
+/* ── CLOCK ── */
+setInterval(()=>{ document.getElementById('footer-clock').textContent=new Date().toLocaleTimeString(); }, 1000);
+
+/* ── MINI WAVE CANVASES ── */
+const miniConfigs = [
+  { id:'mini-temp', color:'#fbbf24', data:[], phase:0 },
+  { id:'mini-hum',  color:'#4f8ef7', data:[], phase:1.2 },
+  { id:'mini-mois', color:'#34d399', data:[], phase:2.4 },
+  { id:'mini-heat', color:'#a78bfa', data:[], phase:0.8 },
+];
+
+function drawMiniWave(cfg, t){
+  const el = document.getElementById(cfg.id);
+  if(!el) return;
+  const W = el.offsetWidth || 200, H = 36;
+  el.width = W; el.height = H;
+  const ctx = el.getContext('2d');
+  ctx.clearRect(0,0,W,H);
+
+  const hasData = cfg.data.length > 1;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+
+  if(hasData){
+    const pts = cfg.data.slice(-40);
+    const mn = Math.min(...pts), mx = Math.max(...pts);
+    const range = mx - mn || 1;
+    for(let i=0; i<pts.length; i++){
+      const x = (i/(pts.length-1))*W;
+      const y = H - 4 - ((pts[i]-mn)/range)*(H-8);
+      const wave = Math.sin(t*0.05*waveSpeed + i*0.4 + cfg.phase)*2;
+      i===0 ? ctx.moveTo(x, y+wave) : ctx.lineTo(x, y+wave);
+    }
+  } else {
+    for(let x=0; x<=W; x+=2){
+      const y = H/2 + Math.sin(t*0.04*waveSpeed + x*0.04 + cfg.phase)*6;
+      x===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+    }
+  }
+
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0, cfg.color+'55');
+  grad.addColorStop(1, cfg.color+'08');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.beginPath();
+  if(hasData){
+    const pts = cfg.data.slice(-40);
+    const mn = Math.min(...pts), mx = Math.max(...pts);
+    const range = mx - mn || 1;
+    for(let i=0; i<pts.length; i++){
+      const x = (i/(pts.length-1))*W;
+      const y = H - 4 - ((pts[i]-mn)/range)*(H-8);
+      const wave = Math.sin(t*0.05*waveSpeed + i*0.4 + cfg.phase)*2;
+      i===0 ? ctx.moveTo(x, y+wave) : ctx.lineTo(x, y+wave);
+    }
+  } else {
+    for(let x=0; x<=W; x+=2){
+      const y = H/2 + Math.sin(t*0.04*waveSpeed + x*0.04 + cfg.phase)*6;
+      x===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+    }
+  }
+  ctx.strokeStyle = cfg.color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
+let animT = 0;
+function animLoop(){
+  animT++;
+  miniConfigs.forEach(c => drawMiniWave(c, animT));
+  requestAnimationFrame(animLoop);
+}
+animLoop();
+
+/* ── CHART.JS WAVE CHARTS ── */
+const wavePlugin = {
+  id:'waveScroll',
+  afterDraw(chart){
+    const t = animT;
+    const ds = chart.data.datasets;
+    ds.forEach((d,di)=>{
+      const meta = chart.getDatasetMeta(di);
+      if(!meta.data.length) return;
+      const ctx = chart.ctx;
+      const area = chart.chartArea;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(area.left, area.top, area.right-area.left, area.bottom-area.top);
+      ctx.clip();
+      meta.data.forEach((pt,i)=>{
+        const wave = Math.sin(t*0.04*waveSpeed + i*0.5)*1.5;
+        pt.y += wave;
+      });
+      ctx.restore();
+    });
+  }
+};
+
+const commonScaleOpts = {
+  x:{ ticks:{ color:'#64748b', maxTicksLimit:6, font:{size:10} }, grid:{ color:'rgba(255,255,255,0.03)' } },
+  y:{ ticks:{ color:'#64748b', font:{size:10} }, grid:{ color:'rgba(255,255,255,0.03)' } }
+};
+
+const chartTH = new Chart(document.getElementById('chartTempHum'),{
+  type:'line',
+  data:{ labels, datasets:[
+    { label:'Temp °C', data:tempData, borderColor:'#fbbf24', backgroundColor:'rgba(251,191,36,0.07)', borderWidth:2, pointRadius:0, tension:0.5, fill:true },
+    { label:'Humidity %', data:humData, borderColor:'#4f8ef7', backgroundColor:'rgba(79,142,247,0.07)', borderWidth:2, pointRadius:0, tension:0.5, fill:true }
+  ]},
+  options:{ responsive:true, maintainAspectRatio:false, animation:{ duration:600, easing:'easeInOutQuart' }, plugins:{ legend:{display:false} }, scales:commonScaleOpts }
+});
+
+const chartM = new Chart(document.getElementById('chartMoisture'),{
+  type:'line',
+  data:{ labels, datasets:[
+    { label:'Moisture %', data:moistData, borderColor:'#34d399', backgroundColor:'rgba(52,211,153,0.08)', borderWidth:2.5, pointRadius:0, tension:0.5, fill:true }
+  ]},
+  options:{ responsive:true, maintainAspectRatio:false, animation:{ duration:600, easing:'easeInOutQuart' }, plugins:{ legend:{display:false} },
+    scales:{ x:commonScaleOpts.x, y:{ ...commonScaleOpts.y, min:0, max:100 } } }
+});
+
+const chartA = new Chart(document.getElementById('chartAnalytics'),{
+  type:'bar',
+  data:{ labels:[], datasets:[
+    { label:'Temp', data:[], backgroundColor:'rgba(251,191,36,0.75)', borderRadius:5 },
+    { label:'Humidity', data:[], backgroundColor:'rgba(79,142,247,0.75)', borderRadius:5 },
+    { label:'Moisture', data:[], backgroundColor:'rgba(52,211,153,0.75)', borderRadius:5 }
+  ]},
+  options:{ responsive:true, maintainAspectRatio:false, animation:{ duration:500 }, plugins:{ legend:{display:false} }, scales:commonScaleOpts }
+});
+
+const chartCorr = new Chart(document.getElementById('chartCorr'),{
+  type:'scatter',
+  data:{ datasets:[{ label:'Temp vs Hum', data:[], backgroundColor:'rgba(79,142,247,0.55)', pointRadius:5, pointHoverRadius:7 }]},
+  options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{display:false} },
+    scales:{ x:{ ...commonScaleOpts.x, title:{display:true,text:'Temperature °C',color:'#64748b',font:{size:11}} },
+             y:{ ...commonScaleOpts.y, title:{display:true,text:'Humidity %',color:'#64748b',font:{size:11}} } } }
+});
+
+/* ── WAVE RIPPLE on chart update ── */
+function pushAndShift(arr, val){ arr.push(val); if(arr.length>MAX_POINTS) arr.shift(); }
+
+/* ── GAUGES ── */
+function setGauge(arcId, txtId, val, max){
+  const pct = Math.min(100, Math.max(0,(val/max)*100));
+  document.getElementById(arcId).style.strokeDashoffset = 141 - (pct/100)*141;
+  document.getElementById(txtId).textContent = val;
+}
+
+/* ── DISPLAY UPDATE ── */
+function updateDisplays(temp, hum, mois){
+  const t=parseFloat(temp), h=parseFloat(hum), m=parseInt(mois);
+  const hi = (-8.785+1.611*t+2.339*h-0.146*t*h-0.0123*t*t-0.0164*h*h+0.00221*t*t*h+0.000725*t*h*h-0.00000358*t*t*h*h).toFixed(1);
+
+  document.getElementById('m-temp').innerHTML=t.toFixed(1)+'<span class="metric-unit"> °C</span>';
+  document.getElementById('m-hum').innerHTML=h.toFixed(1)+'<span class="metric-unit"> %</span>';
+  document.getElementById('m-mois').innerHTML=m+'<span class="metric-unit"> %</span>';
+  document.getElementById('m-heat').innerHTML=hi+'<span class="metric-unit"> °C</span>';
+
+  document.getElementById('m-temp-sub').textContent = t>35?'High — above threshold':t>28?'Warm — normal':'Normal range';
+  document.getElementById('m-hum-sub').textContent  = h>80?'High humidity':h<30?'Too dry':'Normal range';
+  document.getElementById('m-mois-sub').textContent = m<30?'Dry — pump needed':m>80?'Saturated':'Optimal range';
+
+  setGauge('g-temp-arc','g-temp-txt', t.toFixed(1), 60);
+  setGauge('g-hum-arc','g-hum-txt', Math.round(h), 100);
+  setGauge('g-mois-arc','g-mois-txt', m, 100);
+
+  miniConfigs[0].data.push(t);
+  miniConfigs[1].data.push(h);
+  miniConfigs[2].data.push(m);
+  miniConfigs[3].data.push(parseFloat(hi));
+  miniConfigs.forEach(c=>{ if(c.data.length>60) c.data.shift(); });
+
+  const threshT = parseInt(document.getElementById('thresh-temp-val').textContent);
+  const ab = document.getElementById('alertBanner');
+  if(t > threshT){ ab.classList.remove('hidden'); document.getElementById('alertMsg').textContent=`Temperature ${t.toFixed(1)}°C exceeds threshold of ${threshT}°C`; }
+  else ab.classList.add('hidden');
+
+  checkAutoRules(t, h, m);
+}
+
+/* ── CHARTS DATA ── */
+function pushData(temp, hum, mois){
+  const now = new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  pushAndShift(labels, now);
+  pushAndShift(tempData, parseFloat(temp.toFixed(1)));
+  pushAndShift(humData, parseFloat(hum.toFixed(1)));
+  pushAndShift(moistData, mois);
+  chartTH.update('active');
+  chartM.update('active');
+}
+
+/* ── AUTO RULES ── */
+function checkAutoRules(t, h, m){
+  const autoFan = document.getElementById('auto-fan').classList.contains('on');
+  const autoPump = document.getElementById('auto-pump').classList.contains('on');
+  const threshT = parseInt(document.getElementById('thresh-temp-val').textContent);
+  const threshM = parseInt(document.getElementById('thresh-mois-val').textContent);
+  if(autoFan && t>threshT && !swStates[1]){ swStates[1]=true; renderSwitches(); addLog('Auto: Exhaust Fan ON (temp exceeded threshold)','warn'); }
+  if(autoPump && m<threshM && !swStates[2]){ swStates[2]=true; renderSwitches(); addLog('Auto: Water Pump ON (soil too dry)','warn'); }
+}
+
+/* ── SWITCHES ── */
+function renderSwitches(){
+  [0,1,2,3].forEach(i=>{
+    const sw=document.getElementById('sw'+i), cs=document.getElementById('cs'+i), cc=document.getElementById('cc'+i);
+    if(swStates[i]){ sw.classList.add('on'); cs.textContent='ON'; cs.className='control-status on'; cc.classList.add('active-device'); }
+    else { sw.classList.remove('on'); cs.textContent='OFF'; cs.className='control-status'; cc.classList.remove('active-device'); }
+  });
+}
+function toggleCtrl(i){
+  swStates[i]=!swStates[i]; renderSwitches();
+  addLog(['Grow Light','Exhaust Fan','Water Pump','Heater'][i]+' turned '+(swStates[i]?'ON':'OFF'), swStates[i]?'success':'info');
+}
+
+/* ── FETCH ── */
+async function fetchData(){
+  if(!CHANNEL_ID||!READ_API_KEY){ setOffline(); return; }
+  document.getElementById('refreshRing').classList.add('active');
+  try{
+    const res = await fetch(`https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds/last.json?api_key=${READ_API_KEY}`);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const data = await res.json();
+    const temp=parseFloat(data.field1), hum=parseFloat(data.field2), mois=parseInt(data.field3);
+    if(isNaN(temp)||isNaN(hum)||isNaN(mois)) throw new Error('Invalid data');
+
+    updateDisplays(temp, hum, mois);
+    pushData(temp, hum, mois);
+    addHistory(temp.toFixed(1), hum.toFixed(1), mois);
+    updateCorr(); updateAnalytics();
+    setOnline();
+    const now=new Date().toLocaleTimeString();
+    document.getElementById('footer-last').textContent='Last fetch: '+now;
+    addLog(`Data received — Temp:${temp.toFixed(1)}°C Hum:${hum.toFixed(1)}% Moist:${mois}%`,'success');
+  } catch(e){ setOffline(); addLog('Fetch failed: '+e.message,'error'); }
+  document.getElementById('refreshRing').classList.remove('active');
+}
+
+function setOnline(){
+  const d=document.getElementById('liveDot'), t=document.getElementById('liveText'), p=document.getElementById('livePill');
+  d.className='live-dot'; t.className='live-text'; t.textContent='Live';
+  p.style.background='rgba(52,211,153,0.12)'; p.style.borderColor='rgba(52,211,153,0.25)';
+}
+function setOffline(){
+  const d=document.getElementById('liveDot'), t=document.getElementById('liveText'), p=document.getElementById('livePill');
+  d.className='live-dot red'; t.className='live-text red'; t.textContent='Offline';
+  p.style.background='rgba(248,113,113,0.12)'; p.style.borderColor='rgba(248,113,113,0.25)';
+}
+
+/* ── HISTORY TABLE ── */
+function addHistory(t,h,m){
+  const time=new Date().toLocaleTimeString();
+  history.unshift({time,t,h,m});
+  if(history.length>100) history.pop();
+  document.getElementById('log-count').textContent=history.length+' entries';
+  document.getElementById('footer-count').textContent=history.length+' readings';
+  document.getElementById('historyTable').innerHTML=history.slice(0,20).map(r=>
+    `<tr style="border-bottom:1px solid var(--border)">
+      <td style="padding:7px 6px;color:var(--muted)">${r.time}</td>
+      <td style="padding:7px 6px;text-align:right;color:#fbbf24">${r.t}°C</td>
+      <td style="padding:7px 6px;text-align:right;color:#4f8ef7">${r.h}%</td>
+      <td style="padding:7px 6px;text-align:right;color:#34d399">${r.m}%</td>
+    </tr>`).join('');
+}
+
+/* ── LOGS ── */
+function addLog(msg,type='info'){
+  const colors={info:'#4f8ef7',success:'#34d399',warn:'#fbbf24',error:'#f87171'};
+  logs.unshift({time:new Date().toLocaleTimeString(),msg,color:colors[type]});
+  if(logs.length>60) logs.pop();
+  renderLogs();
+}
+function renderLogs(){
+  document.getElementById('logList').innerHTML=logs.map(l=>
+    `<div class="log-item"><span class="log-dot" style="background:${l.color}"></span><span class="log-time">${l.time}</span><span class="log-msg">${l.msg}</span></div>`).join('');
+}
+function clearLogs(){ logs=[]; renderLogs(); }
+
+/* ── ANALYTICS ── */
+function updateCorr(){
+  chartCorr.data.datasets[0].data=history.slice(0,MAX_POINTS).map(r=>({x:parseFloat(r.t),y:parseFloat(r.h)}));
+  chartCorr.update();
+}
+function updateAnalytics(){
+  if(!history.length) return;
+  const slice=history.slice(0,Math.min(history.length,12)).reverse();
+  chartA.data.labels=slice.map(r=>r.time.slice(0,5));
+  chartA.data.datasets[0].data=slice.map(r=>parseFloat(r.t));
+  chartA.data.datasets[1].data=slice.map(r=>parseFloat(r.h));
+  chartA.data.datasets[2].data=slice.map(r=>r.m);
+  chartA.update();
+  const temps=history.map(r=>parseFloat(r.t)), hums=history.map(r=>parseFloat(r.h)), moiss=history.map(r=>parseInt(r.m));
+  const avg=arr=>(arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(1);
+  document.getElementById('avg-temp').textContent=avg(temps)+'°C';
+  document.getElementById('avg-hum').textContent=avg(hums)+'%';
+  document.getElementById('avg-mois').textContent=avg(moiss)+'%';
+  document.getElementById('avg-temp-range').textContent=Math.min(...temps).toFixed(1)+' / '+Math.max(...temps).toFixed(1)+'°C';
+  document.getElementById('avg-hum-range').textContent=Math.min(...hums).toFixed(1)+' / '+Math.max(...hums).toFixed(1)+'%';
+  document.getElementById('avg-mois-range').textContent=Math.min(...moiss)+' / '+Math.max(...moiss)+'%';
+}
+
+/* ── SETTINGS ── */
+function saveSettings(){
+  CHANNEL_ID=document.getElementById('s-channel').value.trim();
+  READ_API_KEY=document.getElementById('s-rkey').value.trim();
+  INTERVAL=parseInt(document.getElementById('s-interval').value);
+  MAX_POINTS=parseInt(document.getElementById('s-points').value);
+  tempUnit=document.getElementById('s-unit').value;
+  if(fetchTimer) clearInterval(fetchTimer);
+  if(CHANNEL_ID&&READ_API_KEY){
+    fetchData();
+    fetchTimer=setInterval(fetchData,INTERVAL);
+    addLog('Settings saved. Connected to Channel '+CHANNEL_ID,'success');
+    document.getElementById('footer-last').textContent='Channel: '+CHANNEL_ID;
+  } else addLog('Enter Channel ID and API Key to connect','warn');
+}
+function testConnection(){
+  if(!CHANNEL_ID||!READ_API_KEY){ addLog('Enter credentials first','warn'); return; }
+  addLog('Testing connection...','info'); fetchData();
+}
+function exportCSV(){
+  if(!history.length){ addLog('No data to export','warn'); return; }
+  const csv='Time,Temperature (°C),Humidity (%),Moisture (%)\n'+history.map(r=>`${r.time},${r.t},${r.h},${r.m}`).join('\n');
+  const a=document.createElement('a');
+  a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
+  a.download='esp32_data_'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click();
+  addLog('Data exported as CSV','success');
+}
+function clearData(){
+  history=[]; labels.length=0; tempData.length=0; humData.length=0; moistData.length=0;
+  miniConfigs.forEach(c=>c.data=[]);
+  chartTH.update(); chartM.update(); chartCorr.data.datasets[0].data=[]; chartCorr.update();
+  document.getElementById('historyTable').innerHTML='';
+  document.getElementById('log-count').textContent='0 entries';
+  addLog('All local data cleared','warn');
+}
+
+/* ── NAV ── */
+function showPage(id,el){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.getElementById('page-'+id).classList.add('active');
+  el.classList.add('active');
+}
+function toggleTheme(){ setTheme(document.body.getAttribute('data-theme')==='dark'?'light':'dark'); }
+function setTheme(t){ document.body.setAttribute('data-theme',t); }
+
+addLog('Dashboard ready — enter credentials in Settings to connect','info');
+</script>
+</body>
+</html>
